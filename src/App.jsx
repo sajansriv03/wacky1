@@ -325,7 +325,8 @@ export default function App() {
       gameEnded: false,
       winner: null,
       pendingVote: null,
-      voteSelections: {}
+      voteSelections: {},
+      voteSubmitted: {}
     });
   };
 
@@ -486,7 +487,9 @@ export default function App() {
     
     if(checkOuthouses(moveToPlace.cells)) {
       await update(ref(database, `rooms/${roomId}`), {
-        pendingVote: {move: moveToPlace, tile: dragging}
+        pendingVote: {move: moveToPlace, tile: dragging},
+        voteSelections: {},
+        voteSubmitted: {}
       });
       setDragging(null);
       setValidMoves([]);
@@ -537,28 +540,40 @@ export default function App() {
     setPreviewMove(null);
   };
 
-  const toggleVoteCard = async (playerName, card) => {
+  const toggleVoteCard = async (card) => {
+    if(!myName) return;
+
     if(card === 'Wildcard') {
-      setWildcardChoice({player: playerName, callback: async (choice) => {
-        const current = gameState.voteSelections?.[playerName] || [];
+      setWildcardChoice({player: myName, callback: async (choice) => {
+        const current = gameState.voteSelections?.[myName] || [];
         await update(ref(database, `rooms/${roomId}/voteSelections`), {
-          [playerName]: [...current, `Wildcard_${choice}`]
+          [myName]: [...current, `Wildcard_${choice}`]
         });
         setWildcardChoice(null);
       }});
       return;
     }
     
-    const current = gameState.voteSelections?.[playerName] || [];
+    const current = gameState.voteSelections?.[myName] || [];
     if(current.includes(card)) {
       await update(ref(database, `rooms/${roomId}/voteSelections`), {
-        [playerName]: current.filter(c => c !== card)
+        [myName]: current.filter(c => c !== card)
       });
     } else {
       await update(ref(database, `rooms/${roomId}/voteSelections`), {
-        [playerName]: [...current, card]
+        [myName]: [...current, card]
       });
     }
+  };
+
+  const submitMyVote = async () => {
+    if(!myName) return;
+    const selectedCards = gameState.voteSelections?.[myName] || [];
+    if(selectedCards.length === 0) return;
+
+    await update(ref(database, `rooms/${roomId}/voteSubmitted`), {
+      [myName]: true
+    });
   };
 
   const handleVote = async () => {
@@ -587,7 +602,8 @@ export default function App() {
       await update(ref(database, `rooms/${roomId}`), {
         votingCards: newCards,
         pendingVote: null,
-        voteSelections: {}
+        voteSelections: {},
+        voteSubmitted: {}
       });
     } else {
       const playersList = getNormalizedPlayers(gameState.players).map(p => p.name);
@@ -603,7 +619,8 @@ export default function App() {
           ? 'Vote failed, and no players have any legal moves left. Game over!'
           : 'Vote failed. Turn passes to the next player with a legal move.',
         pendingVote: null,
-        voteSelections: {}
+        voteSelections: {},
+        voteSubmitted: {}
       });
     }
   };
@@ -770,6 +787,9 @@ export default function App() {
   const myName = playersArray[myPlayerIndex]?.name;
   const selectedPlayerName = viewedPlayerName || myName;
   const voteSelections = gameState.voteSelections || {};
+  const voteSubmitted = gameState.voteSubmitted || {};
+  const allVotesSubmitted = gameState.pendingVote && players.every(p => voteSubmitted[p]);
+  const myVoteSubmitted = myName ? !!voteSubmitted[myName] : false;
 
   return (
     <div style={{padding:'15px',background:'#F5DEB3',minHeight:'100vh'}}>
@@ -945,53 +965,94 @@ export default function App() {
       {gameState.pendingVote && !wildcardChoice && (
         <div style={{position:'fixed',right:'20px',top:'120px',background:'white',padding:'20px',borderRadius:'15px',boxShadow:'0 4px 20px rgba(0,0,0,0.3)',zIndex:1000,maxHeight:'70vh',overflowY:'auto',width:'320px'}}>
           <h3 style={{margin:'0 0 15px 0'}}>Outhouse - Vote!</h3>
-          {players.map(player => (
-            <div key={player} style={{marginBottom:'15px'}}>
-              <h4 style={{margin:'5px 0'}}>{player}</h4>
-              <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:'6px'}}>
-                {(gameState.votingCards?.[player] || []).map(card => {
-                  const selected = (voteSelections[player] || []).some(c => c === card || c.startsWith(card));
-                  return (
-                    <div 
-                      key={card} 
-                      onClick={() => toggleVoteCard(player, card)} 
-                      style={{
-                        border: selected ? '3px solid #FFD700' : '2px solid #ccc',
-                        padding:'3px',
-                        cursor:'pointer',
-                        borderRadius:'4px',
-                        background: selected ? '#FFFACD' : 'white'
-                      }}
-                    >
-                      <img src={IMAGES[card]} style={{width:'100%',display:'block'}} alt={card}/>
-                    </div>
-                  );
-                })}
+          {!allVotesSubmitted ? (
+            <>
+              <p style={{fontSize:'12px',color:'#555',margin:'0 0 10px 0'}}>
+                Each player votes privately on their own screen. Votes are revealed after everyone submits.
+              </p>
+              <div style={{marginBottom:'15px'}}>
+                <h4 style={{margin:'5px 0'}}>Your vote ({myName})</h4>
+                <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:'6px'}}>
+                  {(gameState.votingCards?.[myName] || []).map(card => {
+                    const selected = (voteSelections[myName] || []).some(c => c === card || c.startsWith(card));
+                    return (
+                      <div 
+                        key={card} 
+                        onClick={() => !myVoteSubmitted && toggleVoteCard(card)} 
+                        style={{
+                          border: selected ? '3px solid #FFD700' : '2px solid #ccc',
+                          padding:'3px',
+                          cursor: myVoteSubmitted ? 'not-allowed' : 'pointer',
+                          borderRadius:'4px',
+                          background: selected ? '#FFFACD' : 'white',
+                          opacity: myVoteSubmitted ? 0.6 : 1
+                        }}
+                      >
+                        <img src={IMAGES[card]} style={{width:'100%',display:'block'}} alt={card}/>
+                      </div>
+                    );
+                  })}
+                </div>
+                {voteSelections[myName] && voteSelections[myName].length > 0 && (
+                  <div style={{marginTop:'5px',fontSize:'11px',color:'#666'}}>
+                    Selected: {voteSelections[myName].join(', ')}
+                  </div>
+                )}
               </div>
-              {voteSelections[player] && voteSelections[player].length > 0 && (
-                <div style={{marginTop:'5px',fontSize:'11px',color:'#666'}}>
-                  Selected: {voteSelections[player].join(', ')}
+              <div style={{fontSize:'12px',marginBottom:'10px',color:'#444'}}>
+                Submitted: {players.filter(p => voteSubmitted[p]).length} / {players.length}
+              </div>
+              <button 
+                onClick={submitMyVote}
+                disabled={myVoteSubmitted || !(voteSelections[myName]?.length > 0)}
+                style={{
+                  padding:'12px 30px',
+                  fontSize:'16px',
+                  background: myVoteSubmitted ? '#90EE90' : (voteSelections[myName]?.length > 0 ? '#FFD700' : '#ccc'),
+                  border:'none',
+                  borderRadius:'10px',
+                  cursor: myVoteSubmitted || !(voteSelections[myName]?.length > 0) ? 'not-allowed' : 'pointer',
+                  fontWeight:'bold',
+                  width:'100%'
+                }}
+              >
+                {myVoteSubmitted ? 'Vote Submitted' : 'Submit Vote'}
+              </button>
+            </>
+          ) : (
+            <>
+              {players.map(player => (
+                <div key={player} style={{marginBottom:'15px'}}>
+                  <h4 style={{margin:'5px 0'}}>{player}</h4>
+                  <div style={{marginTop:'5px',fontSize:'11px',color:'#666'}}>
+                    Selected: {(voteSelections[player] || []).join(', ') || 'No cards selected'}
+                  </div>
+                </div>
+              ))}
+              {playerId === gameState.host ? (
+                <button 
+                  onClick={handleVote}
+                  style={{
+                    padding:'12px 30px',
+                    fontSize:'18px',
+                    background:'#FFD700',
+                    border:'none',
+                    borderRadius:'10px',
+                    cursor:'pointer',
+                    fontWeight:'bold',
+                    width:'100%',
+                    marginTop:'15px'
+                  }}
+                >
+                  Resolve Vote
+                </button>
+              ) : (
+                <div style={{marginTop:'12px',fontSize:'12px',color:'#555'}}>
+                  Waiting for host to resolve the vote.
                 </div>
               )}
-            </div>
-          ))}
-          <button 
-            onClick={handleVote} 
-            disabled={!players.every(p => voteSelections[p]?.length > 0)} 
-            style={{
-              padding:'12px 30px',
-              fontSize:'18px',
-              background: players.every(p => voteSelections[p]?.length > 0) ? '#FFD700' : '#ccc',
-              border:'none',
-              borderRadius:'10px',
-              cursor: players.every(p => voteSelections[p]?.length > 0) ? 'pointer' : 'not-allowed',
-              fontWeight:'bold',
-              width:'100%',
-              marginTop:'15px'
-            }}
-          >
-            Cast Votes
-          </button>
+            </>
+          )}
         </div>
       )}
 
